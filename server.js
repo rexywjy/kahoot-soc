@@ -5,9 +5,10 @@ import path from 'node:path';
 import { randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import { AppError, Game, createPin, token, validateQuiz } from './lib/game.js';
 import { starterQuiz } from './lib/seed.js';
+import { AUTO_TIME_DEFAULTS, autoTimeConfig } from './public/autotime.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-export async function createApp({ dataDir = path.join(root, 'data'), password = token().slice(0, 16), now = Date.now } = {}) {
+export async function createApp({ dataDir = path.join(root, 'data'), password = token().slice(0, 16), now = Date.now, autoTime = AUTO_TIME_DEFAULTS } = {}) {
   await mkdir(dataDir, { recursive: true });
   const quizFile = path.join(dataDir, 'quizzes.json');
   let quizzes;
@@ -71,7 +72,7 @@ export async function createApp({ dataDir = path.join(root, 'data'), password = 
       }
       if (route === '/api/quizzes') {
         admin(req);
-        if (method === 'GET') return send(res, { quizzes, rooms: [...rooms.values()].filter(r => r.phase !== 'finished').map(r => ({ pin: r.pin, title: r.quiz.title, phase: r.phase, players: r.players.size })) });
+        if (method === 'GET') return send(res, { quizzes, autoTime, rooms: [...rooms.values()].filter(r => r.phase !== 'finished').map(r => ({ pin: r.pin, title: r.quiz.title, phase: r.phase, players: r.players.size })) });
         if (method === 'POST') { const quiz = { ...validateQuiz(await body(req)), id: randomUUID(), updatedAt: new Date().toISOString() }; quizzes.push(quiz); await persist(); return send(res, quiz, 201); }
       }
       const quizRoute = /^\/api\/quizzes\/([^/]+)$/.exec(route);
@@ -117,7 +118,7 @@ export async function createApp({ dataDir = path.join(root, 'data'), password = 
       }
       if (route.startsWith('/api/')) throw new AppError('Not found.', 404);
       if (!['GET', 'HEAD'].includes(method)) throw new AppError('Method not allowed.', 405);
-      const files = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/theme.js': ['theme.js', 'text/javascript'], '/celebration.js': ['celebration.js', 'text/javascript'], '/import.js': ['import.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'] };
+      const files = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/theme.js': ['theme.js', 'text/javascript'], '/celebration.js': ['celebration.js', 'text/javascript'], '/import.js': ['import.js', 'text/javascript'], '/autotime.js': ['autotime.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'] };
       const file = files[route]; if (!file) throw new AppError('Not found.', 404);
       const data = await readFile(path.join(root, 'public', file[0])); res.writeHead(200, { 'Content-Type': `${file[1]}; charset=utf-8`, 'Cache-Control': 'no-cache' }); res.end(method === 'HEAD' ? undefined : data);
     } catch (error) { if (!error.status) console.error(error); if (!res.headersSent) send(res, { error: error.status ? error.message : 'Something went wrong. Please try again.' }, error.status ?? 500); else res.end(); }
@@ -133,7 +134,7 @@ export async function createApp({ dataDir = path.join(root, 'data'), password = 
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const password = process.env.ADMIN_PASSWORD || token().slice(0, 16);
-  const app = await createApp({ password, dataDir: process.env.DATA_DIR || path.join(root, 'data') });
+  const app = await createApp({ password, dataDir: process.env.DATA_DIR || path.join(root, 'data'), autoTime: autoTimeConfig(process.env) });
   const port = Number(process.env.PORT || 3000);
   app.server.listen(port, process.env.HOST || '0.0.0.0', () => {
     console.log(`\n  ⚡ Seekers of Christ QUIZ is ready at http://localhost:${port}\n  Players on your Wi-Fi can use http://<your-LAN-IP>:${port}\n`);

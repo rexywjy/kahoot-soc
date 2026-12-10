@@ -3,3 +3,4 @@ data/
 node_modules/
 coverage/
 test-results/
+data-demo/

@@ -30,6 +30,9 @@ test('HTTP integration: admin auth, durable quizzes, multiplayer updates, scorin
   const hosted = await request('/api/rooms', { method: 'POST', cookie, data: { quizId: saved.data.id } }); const pin = hosted.data.pin; assert.match(pin, /^[A-Z]{6}$/);
   const updated = await request(`/api/quizzes/${saved.data.id}`, { method: 'PUT', cookie, data: { ...quiz, speedBonus: { enabled: true, maxPercent: 75 } } });
   assert.equal(updated.status, 200); assert.equal(updated.data.speedBonus.enabled, true);
+  assert.deepEqual(saved.data.preview, { mode: 'fixed', seconds: 1.5 });
+  const auto = await request(`/api/quizzes/${saved.data.id}`, { method: 'PUT', cookie, data: { ...quiz, speedBonus: { enabled: true, maxPercent: 75 }, preview: { mode: 'auto', seconds: 2 } } });
+  assert.deepEqual(auto.data.preview, { mode: 'auto', seconds: 2 });
   const player = name => request(`/api/rooms/${pin}/join`, { method: 'POST', data: { nickname: name } });
   const a = (await player('Nova')).data, b = (await player('Comet')).data;
   assert.equal((await player('NOVA')).status, 400);
@@ -87,6 +90,8 @@ test('HTTP integration: admin auth, durable quizzes, multiplayer updates, scorin
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve)); base = `http://127.0.0.1:${app.server.address().port}`;
   const newLogin = await request('/api/login', { method: 'POST', data: { password: 'integration-test-password' } }), newCookie = newLogin.headers.get('set-cookie').split(';')[0];
   const reloaded = (await request('/api/quizzes', { cookie: newCookie })).data.quizzes.find(q => q.id === saved.data.id);
+  assert.deepEqual((await request('/api/quizzes', { cookie: newCookie })).data.autoTime, { base: 10, perQuestionWord: 0.4, perOptionWord: 0.4, roundTo: 5, min: 10, max: 60 });
+  assert.equal((await fetch(new URL('/autotime.js', base))).status, 200);
   assert.ok(reloaded); assert.equal(reloaded.maxPlayers, 2); assert.deepEqual(reloaded.defaults, { ...quiz.defaults, penaltyMatchesPoints: false });
   assert.deepEqual(reloaded.speedBonus, { enabled: true, maxPercent: 75 });
   assert.equal((await request(`/api/quizzes/${saved.data.id}`, { method: 'DELETE', cookie: newCookie, data: {} })).status, 200);

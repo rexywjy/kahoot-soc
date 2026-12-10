@@ -37,6 +37,18 @@ For an offline event setup (laptop hotspot, phone hotspot, firewall, and a day-o
 
 Guest Wi-Fi or access-point isolation can prevent devices from reaching one another. For players outside your network, deploy the server to a Node-compatible host with a public HTTPS URL.
 
+### Public demo URL (Cloudflare Tunnel)
+
+To let testers anywhere try the app from your own computer, install [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) and run:
+
+```bash
+npm run demo                                   # random https://*.trycloudflare.com URL, no account needed
+ADMIN_PASSWORD='…' npm run demo                # keep a fixed admin password
+CLOUDFLARE_TUNNEL_TOKEN='…' DEMO_URL='https://quiz.example.org' npm run demo   # named tunnel, stable URL
+```
+
+The script starts the server on `127.0.0.1` only, with `COOKIE_SECURE=true`. It opens the tunnel and prints the URL to share and the admin password. **Ctrl+C** stops both. Demo quizzes live in `data-demo/`, which is copied from `data/quizzes.json` on first run, so testers can't change your real library. Set `DEMO_DATA_DIR=./data` to use the real one. Quick tunnels get a new URL every run and have no uptime guarantee. They also hold back live event streams, so when no live update arrives within 4 seconds of opening a game screen, the browser switches to checking the game state every second. Expect up to about a second of extra delay between screens. Through the tunnel every visitor shares one IP for rate limiting, so all players together get 300 joins and 10 admin logins per minute.
+
 ## Features
 
 - Password-protected admin library with create, edit, duplicate, and delete.
@@ -54,8 +66,10 @@ Guest Wi-Fi or access-point isolation can prevent devices from reaching one anot
 - Server-generated random names, icons, and colors unique among active players in a room. Exact colors are distinct; large rooms can contain visually similar shades. Identities remain stable across rankings and refreshes.
 - Host removal of players from the lobby or an ongoing game, with immediate token revocation and live removal notifications.
 - Responsive phone, tablet, and projector layouts; optional round-transition sounds; reduced-motion support.
+- Three host screen layouts during rounds, chosen with **Layout** in the host controls (or **L** to cycle) and remembered by the browser: **Question** (question and answer choices), **Side board** (leaderboard beside the question), and **Leaderboard** (question and full standings side by side, half the screen each, no answer choices; stacked on screens narrower than 1000px). In the Leaderboard layout the question starts large and shrinks only as far as it must to fit its half, so even 500-character questions show whole. The standings list one player per row: the leaders in slightly taller spotlight rows coloured gold, silver and bronze, then everyone else. Rows shrink to fit every player without scrolling, down to a readable minimum: about 30 players on a 1080p projector with the controls hidden. Larger rooms scroll inside the board. **Highlight − / +** in the host controls sets how many leaders get a spotlight row, in this layout and on the final results in every layout (Off or Top 1–10, default Top 3), and the browser remembers it. Overtaking players glide to their new row. After each round the layout shows the correct answer and the **Next question** button above the standings.
+- Instant answer feedback for players when a round ends: the screen glows green (correct), red (wrong), or amber (no answer). When **Auto next question** skips the results screen, a short note also slides in at the top, for example “✓ Correct! +100 pts · You’re #3 of 18”. Each round's feedback plays once per player, even after a refresh.
 - Animated leaderboard position changes: a player who overtakes others lifts out of the list and passes over them, including in the host's side leaderboard while the next question previews. Score counters and up/down rank indicators update with it. Final standings celebrate with confetti bursting in from the left and right edges of the screen every 5 seconds while the final leaderboard is shown. Use the small struck-through 🎉 **Stop confetti** button in the bottom-left corner of the final results (it fades once used) to stop the effect on that screen, including after refresh. Animations and confetti respect reduced-motion preferences.
-- Shared ranking for tied scores and CSV results export.
+- Every player has their own place: equal scores are ranked by the total time spent on correct answers (faster first), then by total answer time (a missed question counts its full time), then by join order. CSV results export.
 
 ## Scoring rules
 
@@ -110,6 +124,13 @@ For a group event, use a stable shared LAN where possible, give players comforta
 | `ADMIN_PASSWORD` | Random at startup | Shared admin password; generated value appears in the terminal |
 | `DATA_DIR` | `./data` | Persistent quiz storage directory |
 | `COOKIE_SECURE` | unset | Set to `true` when serving over HTTPS |
+| `AUTO_TIME_BASE` | `10` | Automatic time limits: starting seconds for every question |
+| `AUTO_TIME_PER_QUESTION_WORD` | `0.4` | Automatic time limits: seconds added per word of the question |
+| `AUTO_TIME_PER_OPTION_WORD` | `0.4` | Automatic time limits: seconds added per word across all answer choices |
+| `AUTO_TIME_ROUND_TO` | `5` | Automatic time limits: round up to a multiple of this many seconds (`1` = whole seconds) |
+| `AUTO_TIME_MIN` / `AUTO_TIME_MAX` | `10` / `60` | Automatic time limits: lowest and highest result in seconds |
+
+**Automatic time limits.** In the quiz editor, **⏱ Auto-set time limits** fills every question's time limit, and **⏱ Auto** under a question's time limit sets just that question. Each result is `AUTO_TIME_BASE + question words × AUTO_TIME_PER_QUESTION_WORD + choice words × AUTO_TIME_PER_OPTION_WORD`, rounded up to `AUTO_TIME_ROUND_TO`, kept between `AUTO_TIME_MIN` and `AUTO_TIME_MAX`. The results are ordinary time limits you can still edit per question. The server refuses to start if a value is out of range. Example: `AUTO_TIME_BASE=15 AUTO_TIME_ROUND_TO=1 ADMIN_PASSWORD='…' npm start`.
 
 There is one shared admin role, with 12-hour sessions. Player tokens remain in browser session storage; admin sessions use HttpOnly, SameSite cookies. Admin operations are checked on the server, and correct answers stay hidden until a round ends. Login and join attempts are rate-limited.
 

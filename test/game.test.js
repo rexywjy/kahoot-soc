@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Game, AppError, QUESTION_PREVIEW_MS, createPin, validateQuiz } from '../lib/game.js';
+import { Game, AppError, QUESTION_PREVIEW_MS, QUESTION_PREVIEW_MAX_MS, createPin, previewDurationFor, validateQuiz } from '../lib/game.js';
 
 const question = (overrides = {}) => ({ text: 'Which answers?', type: 'single', options: ['A', 'B', 'C'], correct: [0], duration: 10, points: 100, negative: false, ...overrides });
 const quiz = (...questions) => ({ title: 'Test quiz', questions: questions.length ? questions : [question()] });
@@ -72,6 +72,29 @@ test('each question opens with a preview: options hidden, answers rejected, then
   game.answer(p, [0], 0); assert.equal(p.score, 100);
 });
 
+test('question preview is a fixed number of seconds or automatic by question length', () => {
+  assert.deepEqual(validateQuiz(quiz()).preview, { mode: 'fixed', seconds: 1.5 });
+  for (const preview of [null, [], { mode: 'slow', seconds: 2 }, { mode: 'fixed', seconds: 0 }, { mode: 'fixed', seconds: 10.5 }, { mode: 'fixed', seconds: 1.2 }, { mode: 'auto', seconds: '2' }]) {
+    assert.throws(() => validateQuiz({ ...quiz(), preview }), /preview/);
+  }
+  assert.equal(previewDurationFor('Siapa yang membangun bahtera?'), QUESTION_PREVIEW_MS);
+  assert.equal(previewDurationFor(Array(18).fill('kata').join(' ')), QUESTION_PREVIEW_MS + 2000);
+  assert.equal(previewDurationFor(Array(200).fill('kata').join('  ')), QUESTION_PREVIEW_MAX_MS);
+  const text = Array(18).fill('kata').join(' ');
+  const durations = preview => {
+    let now = 1000; const game = new Game({ ...quiz(question(), question({ text })), preview }, 'ABCDEF', { now: () => now, schedule: () => {}, cancel: () => {} });
+    const p = game.join('A'), seen = [];
+    for (let i = 0; i < 2; i++) {
+      game.next(); const s = game.snapshot(p); seen.push(s.previewDuration); assert.equal(s.previewEndsAt - s.serverTime, s.previewDuration);
+      now += s.previewDuration; assert.equal(game.snapshot(p).phase, 'question'); game.answer(p, [0], i);
+    }
+    return seen;
+  };
+  assert.deepEqual(durations({ mode: 'fixed', seconds: 3 }), [3000, 3000]);
+  assert.deepEqual(durations({ mode: 'auto', seconds: 3 }), [1500, 3500]);
+  assert.deepEqual(durations(undefined), [1500, 1500], 'quizzes saved before this setting keep 1.5 seconds');
+});
+
 test('ending a game mid-question does not deduct for missing answers', () => {
   const { game } = room(question({ negative: true })); const a = game.join('A'); start(game); game.end();
   assert.equal(a.score, 0);
@@ -89,10 +112,10 @@ test('replayed answers from previous rounds and malformed answers cannot earn po
   game.answer(p, [0], 1); assert.equal(p.score, 200);
 });
 
-test('snapshots never expose player tokens and ties share a rank', () => {
+test('snapshots never expose player tokens and every player has a distinct rank', () => {
   const { game } = room(); const a = game.join('A'), b = game.join('B'), c = game.join('C'); start(game);
   game.answer(a, [0], 0); game.answer(b, [0], 0); game.answer(c, [2], 0);
-  const snapshot = game.snapshot(a, false); assert.deepEqual(snapshot.rankings.map(p => p.rank), [1, 1, 3]);
+  const snapshot = game.snapshot(a, false); assert.deepEqual(snapshot.rankings.map(p => p.rank), [1, 2, 3]);
   assert.ok(!JSON.stringify(snapshot).includes(a.token)); assert.ok(!JSON.stringify(snapshot).includes(b.token));
   assert.equal(game.playerFor(a.token), a);
 });
@@ -267,4 +290,35 @@ test('auto next continues between rounds but waits for the host to reveal the fi
   assert.equal(game.phase, 'leaderboard'); assert.equal(p.score, 200);
   game.setSkipRestTime(false); game.setSkipRestTime(true); assert.equal(game.phase, 'leaderboard');
   game.next(); assert.equal(game.phase, 'finished');
+});
+
+test('the next question carries each player\'s previous result, so auto next still reveals it', () => {
+  const { game, expire } = room(question({ negative: true, penalty: 25 }), question(), question());
+  const right = game.join('A'), wrong = game.join('B'), silent = game.join('C');
+  game.setSkipRestTime(true); start(game);
+  assert.equal(game.snapshot(right).lastResult, null);
+  game.answer(right, [0], 0); game.answer(wrong, [1], 0); expire();
+  assert.equal(game.phase, 'preview'); assert.equal(game.index, 1);
+  assert.deepEqual(game.snapshot(right).lastResult, { index: 0, correct: true, delta: 100 });
+  assert.deepEqual(game.snapshot(wrong).lastResult, { index: 0, correct: false, delta: -25 });
+  assert.deepEqual(game.snapshot(silent).lastResult, { index: 0, correct: false, delta: -25, missed: true });
+  assert.equal(game.snapshot(null, true).lastResult, null);
+  game.previewEndsAt = game.now(); game.startQuestion(1);
+  assert.equal(game.snapshot(right).lastResult.index, 0);
+  game.setSkipRestTime(false); for (const p of [right, wrong, silent]) game.answer(p, [0], 1);
+  assert.equal(game.phase, 'leaderboard'); assert.equal(game.snapshot(right).lastResult, null);
+  assert.equal(game.snapshot(right).result.correct, true);
+});
+
+test('equal scores are ranked by faster correct answers, then by total answer time', () => {
+  const { game, advance, expire } = room(question({ duration: 10 }), question({ duration: 10 }));
+  const slow = game.join('Slow'), fast = game.join('Fast'), silent = game.join('Silent'), wrong = game.join('Wrong');
+  start(game);
+  advance(1000); game.answer(fast, [0], 0); game.answer(wrong, [1], 0);
+  advance(5000); game.answer(slow, [0], 0); expire();
+  assert.deepEqual(game.snapshot(null, true).rankings.map(p => [p.nickname, p.score, p.rank]), [['Fast', 100, 1], ['Slow', 100, 2], ['Wrong', 0, 3], ['Silent', 0, 4]]);
+  // Round two: Slow answers wrong quickly, Fast misses. Only correct-answer
+  // time decides between them, so Fast (1 s) stays above Slow (6 s).
+  start(game); advance(2000); game.answer(slow, [1], 1); game.answer(silent, [1], 1); game.answer(wrong, [1], 1); expire();
+  assert.deepEqual(game.snapshot(null, true).rankings.map(p => [p.nickname, p.rank]), [['Fast', 1], ['Slow', 2], ['Wrong', 3], ['Silent', 4]]);
 });

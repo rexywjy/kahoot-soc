@@ -23,12 +23,17 @@ window.addEventListener('pagehide', resetCelebrations);
 
 // Measure before replacing the screen, so live removals can move from the
 // currently visible positions, including an animation already in progress.
+// Rows are tracked by their centres, so a move works in a single list and in
+// the projector's multi-column grid, where cards also change size.
+function centre(list, row) {
+  const box = list.getBoundingClientRect(), rect = row.getBoundingClientRect();
+  return { x: rect.left - box.left + rect.width / 2, y: rect.top - box.top + rect.height / 2 };
+}
 export function captureLeaderboard() {
   const list = document.querySelector('.leaderboard-list');
   if (!list) return new Map();
-  const top = list.getBoundingClientRect().top;
-  return new Map([...list.children].map(row => [row.dataset.playerId, {
-    top: row.getBoundingClientRect().top - top,
+  return new Map([...list.children].map((row, index) => [row.dataset.playerId, {
+    ...centre(list, row), index,
     score: Number(row.querySelector('.leaderboard-score').dataset.displayScore),
   }]));
 }
@@ -52,30 +57,40 @@ export function presentLeaderboard(state, positions = new Map(), confetti = true
 function animateRows(state, positions) {
   const list = document.querySelector('.leaderboard-list');
   animatedList = list;
-  const rows = new Map([...list.children].map(row => [row.dataset.playerId, row]));
-  const top = list.getBoundingClientRect().top;
-  const measurements = new Map([...rows].map(([id, row]) => [id, { top: row.getBoundingClientRect().top - top, height: row.getBoundingClientRect().height }]));
+  const slots = [...list.children];
+  const rows = new Map(slots.map(row => [row.dataset.playerId, row]));
+  const measurements = new Map(slots.map((row, index) => [row.dataset.playerId, { ...centre(list, row), height: row.getBoundingClientRect().height, index }]));
   if (!positions.size && state.phase === 'leaderboard') {
     // The question screen has no rows to measure. Reconstruct the old order
     // using server-provided standings from before this round.
-    let y = 0;
-    const gap = parseFloat(getComputedStyle(list).rowGap) || 0;
-    for (const player of state.previousRankings ?? []) {
-      const measure = measurements.get(player.id); if (!measure) continue;
-      positions.set(player.id, { top: y, score: player.score }); y += measure.height + gap;
+    if (list.classList.contains('board-grid')) {
+      // Grid cells keep their places, so the old position is the cell that
+      // the player's previous rank now occupies.
+      let index = 0;
+      for (const player of state.previousRankings ?? []) {
+        if (!measurements.has(player.id) || !slots[index]) continue;
+        positions.set(player.id, { ...measurements.get(slots[index].dataset.playerId), index, score: player.score }); index++;
+      }
+    } else {
+      let y = 0, index = 0;
+      const gap = parseFloat(getComputedStyle(list).rowGap) || 0, x = measurements.values().next().value?.x ?? 0;
+      for (const player of state.previousRankings ?? []) {
+        const measure = measurements.get(player.id); if (!measure) continue;
+        positions.set(player.id, { x, y: y + measure.height / 2, index: index++, score: player.score }); y += measure.height + gap;
+      }
     }
   }
   const counters = [];
   for (const [id, row] of rows) {
     const before = positions.get(id), after = measurements.get(id);
     if (!before) continue;
-    const distance = before.top - after.top;
-    if (Math.abs(distance) > 1) {
+    const dx = before.x - after.x, dy = before.y - after.y;
+    if (Math.hypot(dx, dy) > 1) {
       // A player who climbs lifts out of the list and passes over the rows
       // they overtake, which dip back while being passed.
-      const climbing = distance > 0, timing = { duration: 1200, delay: 300 };
+      const climbing = before.index > after.index, timing = { duration: 1200, delay: 300 };
       row.style.zIndex = climbing ? 2 : 1;
-      const move = row.animate([{ translate: `0 ${distance}px` }, { translate: '0 0' }], { ...timing, easing: 'cubic-bezier(.65,0,.35,1)', fill: 'backwards' });
+      const move = row.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], { ...timing, easing: 'cubic-bezier(.65,0,.35,1)', fill: 'backwards' });
       const shadow = getComputedStyle(row).boxShadow;
       const lift = row.animate(climbing
         ? [{ scale: 1, boxShadow: shadow }, { scale: 1.06, boxShadow: '0 16px 34px rgb(30 10 80 / .28)', offset: .5 }, { scale: 1, boxShadow: shadow }]
@@ -96,7 +111,7 @@ function animateRows(state, positions) {
   const tick = now => {
     const progress = Math.min(1, Math.max(0, (now - start - 300) / 1200)), eased = 1 - (1 - progress) ** 3;
     for (const counter of counters) {
-      const value = Math.round(counter.from + (counter.to - counter.from) * eased);
+      const value = Math.round(counter.from + (counter.to - counter.from) * eased) || 0;
       counter.element.textContent = value.toLocaleString(); counter.element.dataset.displayScore = value;
     }
     if (progress < 1) scoreFrame = requestAnimationFrame(tick);

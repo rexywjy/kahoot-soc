@@ -1,0 +1,28 @@
+[Unit]
+Description=Seekers of Christ Quiz
+After=network.target
+
+[Service]
+User=quiz
+Group=quiz
+WorkingDirectory=/srv/quiz/app
+EnvironmentFile=/etc/quiz.env
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=2
+
+# Hardening: the app may only write to its data folder
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/quiz/data
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=400M
+
+[Install]
+WantedBy=multi-user.target

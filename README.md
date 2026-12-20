@@ -35,6 +35,8 @@ Use `npm run dev` for automatic server restarts during development. Restarting c
 
 For an offline event setup (laptop hotspot, phone hotspot, firewall, and a day-of checklist), see [local-run-app.md](local-run-app.md).
 
+To host it on a VPS under your own subdomain (HTTPS through Caddy, players join from anywhere), see [deploy-vps.md](deploy-vps.md).
+
 Guest Wi-Fi or access-point isolation can prevent devices from reaching one another. For players outside your network, deploy the server to a Node-compatible host with a public HTTPS URL.
 
 ### Public demo URL (Cloudflare Tunnel)
